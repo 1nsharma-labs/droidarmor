@@ -57,10 +57,13 @@ async function main() {
   if (command === 'devices') {
     const devices = driver.listDevices();
     console.log(`📱 Connected Android Devices (${devices.length}):\n`);
-    devices.forEach((d, idx) => {
-      const sim = d.simulated ? ' [Simulated/Fallback]' : '';
-      console.log(`  [${idx + 1}] Serial: ${d.serial} | State: ${d.state} | Model: ${d.model || 'Generic'}${sim}`);
-    });
+    if (devices.length === 0) {
+      console.log('  No authorized Android devices or emulators found.');
+    } else {
+      devices.forEach((d, idx) => {
+        console.log(`  [${idx + 1}] Serial: ${d.serial} | State: ${d.state} | Model: ${d.model || 'Generic'}`);
+      });
+    }
     console.log('');
   } else if (command === 'inspect') {
     console.log(`🔍 Inspecting live screen UI hierarchy...\n`);
@@ -125,22 +128,11 @@ async function main() {
       process.exit(1);
     }
 
-    let spec;
-    if (fs.existsSync(file)) {
-      spec = JSON.parse(fs.readFileSync(file, 'utf-8'));
-    } else {
-      // Run built-in demo test
-      console.log(`ℹ️  Running built-in test suite demonstration...\n`);
-      spec = {
-        name: "Settings Toggle & Authentication Test",
-        steps: [
-          { action: "assertVisible", target: "Settings" },
-          { action: "tap", target: "Display & touch", fallbackCoordinates: [192, 1050] },
-          { action: "tap", target: "Dark theme" },
-          { action: "tap", target: "Sign In", fallbackCoordinates: [540, 1260] }
-        ]
-      };
+    if (!fs.existsSync(file)) {
+      console.error(`❌ Error: Test spec file not found at "${file}".`);
+      process.exit(1);
     }
+    const spec = JSON.parse(fs.readFileSync(file, 'utf-8'));
 
     const runner = new MobileTestRunner(driver);
     const result = await runner.runTest(spec);

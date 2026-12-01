@@ -9,25 +9,33 @@ export class DeviceGridCoordinator {
       throw new Error(`Enterprise License required to run multi-device grid: ${this.verification.reason}`);
     }
     this.options = options;
+    this.driverFactory = options.driverFactory || ((serial) => new AdbDriver({ deviceSerial: serial }));
   }
 
   async runParallelSuite(testSpec, deviceSerials = []) {
     const startTime = Date.now();
-    const targets = deviceSerials.length > 0 ? deviceSerials : ['device-1', 'device-2', 'device-3'];
+    let targets = deviceSerials;
+    if (targets.length === 0) {
+      const discovery = new AdbDriver();
+      targets = discovery.listDevices().map((d) => d.serial);
+    }
+    if (targets.length === 0) {
+      throw new Error('No Android devices available for parallel fleet execution.');
+    }
 
     const runs = targets.map(async (serial) => {
-      const driver = new AdbDriver({ deviceSerial: serial, simulate: true });
+      const driver = this.driverFactory(serial);
       const runner = new MobileTestRunner(driver);
       const res = await runner.runTest(testSpec);
       return {
         deviceSerial: serial,
-        ...res
+        ...res,
       };
     });
 
     const results = await Promise.all(runs);
-    const passed = results.filter(r => r.status.startsWith('PASSED')).length;
-    const failed = results.filter(r => r.status === 'FAILED').length;
+    const passed = results.filter((r) => r.status.startsWith('PASSED')).length;
+    const failed = results.filter((r) => r.status === 'FAILED').length;
     const healed = results.reduce((sum, r) => sum + r.healedSteps, 0);
 
     return {
@@ -37,7 +45,7 @@ export class DeviceGridCoordinator {
       failed,
       totalHealedLocators: healed,
       durationMs: Date.now() - startTime,
-      deviceRuns: results
+      deviceRuns: results,
     };
   }
 }

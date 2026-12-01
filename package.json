@@ -1,6 +1,6 @@
 {
   "name": "droidarmor",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "The Open-Source Autonomous AI Mobile Agent & Fast ADB Automation CLI for Android",
   "main": "core/src/index.js",
   "type": "module",
@@ -9,6 +9,8 @@
   },
   "scripts": {
     "start": "node core/src/cli/index.js",
+    "build": "node -e \"import('./core/src/index.js').then(() => console.log('Build & ESM check OK'))\"",
+    "lint": "node -e \"import('node:fs').then(async fs => { const { execFileSync } = await import('node:child_process'); const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(d + '/' + e.name) : e.name.endsWith('.js') ? [d + '/' + e.name] : []); for (const f of ['core', 'ee', 'test'].flatMap(walk)) execFileSync(process.execPath, ['--check', f], { stdio: 'inherit' }); })\"",
     "test": "node test/test_droidarmor.js",
     "mcp": "node core/src/cli/index.js mcp"
   },
@@ -22,26 +24,15 @@
     "cursor",
     "mobile-testing",
     "self-healing-tests",
-    "qa",
     "open-source"
   ],
-  "author": "Amit Sharma <amitsharma9976@gmail.com> (https://github.com/1nsharma)",
-  "license": "Apache-2.0",
+  "author": "Amit Sharma (https://github.com/1nsharma)",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/1nsharma-labs/droidarmor.git"
   },
-  "funding": [
-    {
-      "type": "individual",
-      "url": "https://polar.sh/1nsharma-labs"
-    },
-    {
-      "type": "upi",
-      "url": "upi://pay?pa=6393741171@upi&pn=Amit%20Sharma"
-    }
-  ],
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20.0.0"
   }
 }

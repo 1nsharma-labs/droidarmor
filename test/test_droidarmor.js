@@ -1,92 +1,119 @@
-import assert from 'assert';
+import assert from 'node:assert';
 import { AdbDriver } from '../core/src/adb/driver.js';
 import { UiParser } from '../core/src/ui/parser.js';
 import { MobileAgent } from '../core/src/agent/planner.js';
 import { MobileTestRunner } from '../core/src/runner/testRunner.js';
+import { DroidMcpServer } from '../core/src/mcp/server.js';
 import { EnterpriseLicenseVerifier } from '../ee/license/verifier.js';
 import { DeviceGridCoordinator } from '../ee/fleet/grid.js';
 
-console.log('🧪 Running DroidArmor Test Suite...\n');
+const SAMPLE_SETTINGS_XML = `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0">
+  <node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.android.settings" bounds="[0,0][1080,2400]">
+    <node index="0" text="Settings" resource-id="com.android.settings:id/title" class="android.widget.TextView" package="com.android.settings" bounds="[48,150][350,230]" clickable="false" enabled="true" />
+    <node index="1" text="Display &amp; touch" resource-id="android:id/title" class="android.widget.TextView" package="com.android.settings" bounds="[192,1020][800,1080]" clickable="true" enabled="true" />
+    <node index="2" text="Dark theme" resource-id="android:id/switch_widget" class="android.widget.Switch" package="com.android.settings" bounds="[900,1020][1032,1080]" checkable="true" checked="false" clickable="true" enabled="true" />
+    <node index="3" text="Sign In" resource-id="com.android.settings:id/login_button" class="android.widget.Button" package="com.android.settings" bounds="[200,1200][880,1320]" clickable="true" enabled="true" />
+  </node>
+</hierarchy>`;
 
-// 1. AdbDriver Tests
-console.log('▶ Testing AdbDriver (Device Discovery & Actions)...');
-const driver = new AdbDriver({ simulate: true });
-const devices = driver.listDevices();
-assert(devices.length > 0, 'Should return at least one device');
-console.log(`  ✔ Discovered ${devices.length} device(s) [${devices[0].model}]`);
+class HarnessDriver {
+  constructor(serial = 'test-device-1') {
+    this.serial = serial;
+    this.actions = [];
+  }
+  listDevices() {
+    return [{ serial: this.serial, state: 'device', model: 'TestDevice', type: 'physical' }];
+  }
+  tap(x, y) {
+    this.actions.push({ type: 'tap', x, y });
+    return { success: true, action: 'tap', x, y, target: this.serial };
+  }
+  typeText(text) {
+    this.actions.push({ type: 'type', text });
+    return { success: true, action: 'type', text, target: this.serial };
+  }
+  swipe(x1, y1, x2, y2, durationMs = 300) {
+    this.actions.push({ type: 'swipe', x1, y1, x2, y2, durationMs });
+    return { success: true, action: 'swipe', x1, y1, x2, y2, durationMs, target: this.serial };
+  }
+  pressKey(keycode) {
+    this.actions.push({ type: 'keyevent', keycode });
+    return { success: true, action: 'keyevent', keycode, target: this.serial };
+  }
+  dumpUiHierarchy() {
+    return SAMPLE_SETTINGS_XML;
+  }
+}
 
-const tapRes = driver.tap(100, 200);
-assert(tapRes.success === true, 'Tap action should succeed');
-console.log('  ✔ Adb tap verified');
+console.log('Starting DroidArmor test suite...\n');
 
-const typeRes = driver.typeText('test_user');
-assert(typeRes.success === true, 'Type action should succeed');
-console.log('  ✔ Adb text typing verified');
+// 1. AdbDriver fail-closed verification when no physical device is connected
+const realDriver = new AdbDriver();
+const attached = realDriver.listDevices();
+assert.ok(Array.isArray(attached));
+if (attached.length === 0) {
+  assert.throws(() => realDriver.tap(100, 200), /ADB executable|No authorized Android device/);
+  assert.throws(() => realDriver.dumpUiHierarchy(), /ADB executable|No authorized Android device/);
+}
 
-const swipeRes = driver.swipe(100, 500, 100, 100);
-assert(swipeRes.success === true, 'Swipe action should succeed');
-console.log('  ✔ Adb swipe verified');
-
-const keyRes = driver.pressKey(4);
-assert(keyRes.success === true, 'Keyevent action should succeed');
-console.log('  ✔ Adb keyevent verified');
-
-// 2. UiParser Tests
-console.log('\n▶ Testing UiParser (XML Hierarchy & Bounds)...');
-const xml = driver.dumpUiHierarchy();
-assert(xml.includes('<hierarchy'), 'Hierarchy XML should be present');
-
-const nodes = UiParser.parseXml(xml);
-assert(nodes.length > 0, 'Should parse XML nodes');
-console.log(`  ✔ Parsed ${nodes.length} hierarchy nodes`);
-
+// 2. UiParser XML parsing & bounds calculation
+const nodes = UiParser.parseXml(SAMPLE_SETTINGS_XML);
+assert.strictEqual(nodes.length, 5);
 const signInEl = UiParser.findElement(nodes, 'Sign In');
-assert(signInEl !== null, 'Should find Sign In element');
-assert(signInEl.center.x === 540, 'Sign In center X should be 540');
-assert(signInEl.center.y === 1260, 'Sign In center Y should be 1260');
-console.log(`  ✔ Element found at exact coordinates (${signInEl.center.x}, ${signInEl.center.y})`);
-
+assert.ok(signInEl);
+assert.strictEqual(signInEl.center.x, 540);
+assert.strictEqual(signInEl.center.y, 1260);
 const summary = UiParser.generateScreenSummary(nodes);
-assert(summary.includes('Screen State'), 'Summary should be generated');
-console.log('  ✔ Screen summary for AI agent generated successfully');
+assert.ok(summary.includes('Screen State'));
 
-// 3. Autonomous MobileAgent Tests
-console.log('\n▶ Testing MobileAgent (Observe-Plan-Act Loop)...');
-const agent = new MobileAgent(driver);
+// 3. Autonomous MobileAgent loop
+const harness = new HarnessDriver();
+const agent = new MobileAgent(harness);
 const agentResult = await agent.executeGoal('Turn on dark theme');
-assert(agentResult.completed === true, 'Agent goal should complete');
-assert(agentResult.stepsTaken > 0, 'Agent should take at least 1 step');
-console.log(`  ✔ Autonomous goal fulfilled in ${agentResult.stepsTaken} step(s)`);
+assert.strictEqual(agentResult.completed, true);
+assert.ok(agentResult.stepsTaken >= 1);
+assert.strictEqual(harness.actions[0].type, 'tap');
 
-// 4. Self-Healing MobileTestRunner Tests
-console.log('\n▶ Testing MobileTestRunner (Self-Healing Locators)...');
-const testRunner = new MobileTestRunner(driver);
+// 4. Self-Healing MobileTestRunner
+const testRunner = new MobileTestRunner(harness);
 const testSpec = {
   name: 'Self-Healing Test Spec',
   steps: [
     { action: 'assertVisible', target: 'Settings' },
     { action: 'tap', target: 'Display & touch' },
-    // Intentional missing locator to test self-healing coordinate fallback
-    { action: 'tap', target: 'NonExistentButton', fallbackCoordinates: [540, 1260] }
-  ]
+    { action: 'tap', target: 'MissingButton', fallbackCoordinates: [540, 1260] },
+  ],
 };
-
 const testResult = await testRunner.runTest(testSpec);
-assert(testResult.status === 'PASSED_WITH_HEALING', 'Test should pass with healing');
-assert(testResult.healedSteps === 1, 'Exactly 1 step should be healed');
-console.log(`  ✔ Self-healing test passed: ${testResult.healedSteps} locator(s) auto-repaired`);
+assert.strictEqual(testResult.status, 'PASSED_WITH_HEALING');
+assert.strictEqual(testResult.healedSteps, 1);
 
-// 5. Enterprise License & Grid Tests
-console.log('\n▶ Testing Enterprise Edition (License Verification & Fleet Grid)...');
+// 5. MCP JSON-RPC Server
+const mcpServer = new DroidMcpServer();
+mcpServer.driver = harness;
+mcpServer.agent = agent;
+const initRes = await mcpServer.handleMessage({ jsonrpc: '2.0', id: 1, method: 'initialize' });
+assert.strictEqual(initRes.result.serverInfo.name, 'droidarmor-mcp');
+const listRes = await mcpServer.handleMessage({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+assert.strictEqual(listRes.result.tools.length, 6);
+const callRes = await mcpServer.handleMessage({
+  jsonrpc: '2.0',
+  id: 3,
+  method: 'tools/call',
+  params: { name: 'droidarmor_inspect_ui', arguments: {} },
+});
+assert.ok(callRes.result.content[0].text.includes('Sign In'));
+
+// 6. Enterprise License & Parallel Device Grid
 const licenseKey = EnterpriseLicenseVerifier.generateSampleKey('tester@corp.internal');
 const verif = EnterpriseLicenseVerifier.verifyKey(licenseKey);
-assert(verif.valid === true, 'Enterprise license should verify');
-console.log(`  ✔ Verified license for: ${verif.licensee} (${verif.plan})`);
-
-const grid = new DeviceGridCoordinator(licenseKey);
+assert.strictEqual(verif.valid, true);
+const grid = new DeviceGridCoordinator(licenseKey, {
+  driverFactory: (serial) => new HarnessDriver(serial),
+});
 const gridRes = await grid.runParallelSuite(testSpec, ['device-alpha', 'device-beta']);
-assert(gridRes.totalDevices === 2, 'Should execute across 2 devices');
-assert(gridRes.passed === 2, 'All devices should pass');
-console.log(`  ✔ Parallel fleet execution succeeded across ${gridRes.totalDevices} devices in ${gridRes.durationMs}ms`);
+assert.strictEqual(gridRes.totalDevices, 2);
+assert.strictEqual(gridRes.passed, 2);
 
-console.log('\n🎉 ALL DROIDARMOR TESTS PASSED WITH 100% SUCCESS!\n');
+console.log('ALL DROIDARMOR TESTS PASSED!');

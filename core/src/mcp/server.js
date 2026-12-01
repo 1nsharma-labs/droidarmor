@@ -50,7 +50,7 @@ export class DroidMcpServer {
           capabilities: { tools: {} },
           serverInfo: {
             name: 'droidarmor-mcp',
-            version: '1.0.0'
+            version: '1.1.0'
           }
         }
       };
